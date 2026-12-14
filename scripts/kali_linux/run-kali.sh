@@ -22,8 +22,8 @@
 # questa cartella (esclusi da git); il disco di lavoro sta in ~/.sicurezza-lab.
 #
 # Uso:
-#   ./run-kali.sh [--arch amd64|arm64] [--gui|--headless] [--mem SIZE]
-#                 [--cpus N] [--no-lab] [--reset]
+#   ./run-kali.sh [--arch amd64|arm64] [--gui|--headless|--rdp] [--mem SIZE]
+#                 [--cpus N] [--res WxH] [--no-lab] [--reset]
 #
 # Credenziali: kali / kali
 
@@ -32,11 +32,14 @@ set -euo pipefail
 KALI_MIRROR="${KALI_MIRROR:-https://cdimage.kali.org}"
 KALI_VERSION="${KALI_VERSION:-}"
 SSH_PORT="${SSH_PORT:-2224}"
+RDP_PORT="${RDP_PORT:-3390}"
 VNC_DISPLAY="${VNC_DISPLAY:-1}"
 MEM="${MEM:-4G}"
+RES="${RES:-1920x1080}"
 CPUS="${CPUS:-}"
 ARCH="amd64"
 HEADLESS=0
+RDP=0
 USE_LAB=1
 RESET=0
 
@@ -52,14 +55,19 @@ Opzioni:
                   avvio va completata l'installazione guidata)
   --gui           Finestra grafica con il desktop di Kali (default)
   --headless      Nessuna finestra: desktop via VNC su 127.0.0.1:$((5900 + VNC_DISPLAY))
+  --rdp           Come --headless, ma per usare il desktop via RDP su
+                  127.0.0.1:${RDP_PORT} (risoluzione decisa dal client RDP)
   --mem SIZE      RAM della VM (default: 4G)
   --cpus N        CPU virtuali (default: min(4, CPU dell'host))
+  --res WxH       Risoluzione del desktop di Kali (default: 1920x1080); su
+                  macOS la finestra si puo' ridimensionare/mettere a tutto
+                  schermo e il contenuto viene scalato
   --no-lab        Non creare la rete lab verso Metasploitable/DVWA
   --reset         Scarta tutte le modifiche (amd64: torna all'immagine
                   originale; arm64: cancella il disco, si reinstalla)
   -h, --help      Mostra questo aiuto
 
-Variabili d'ambiente: KALI_VERSION (es. 2026.3), KALI_MIRROR, SSH_PORT, MEM
+Variabili d'ambiente: KALI_VERSION (es. 2026.3), KALI_MIRROR, SSH_PORT, RDP_PORT, MEM, RES
 Credenziali: kali / kali
 EOF
 }
@@ -69,8 +77,10 @@ while [[ $# -gt 0 ]]; do
     --arch) ARCH="$2"; shift 2 ;;
     --gui) HEADLESS=0; shift ;;
     --headless) HEADLESS=1; shift ;;
+    --rdp) HEADLESS=1; RDP=1; shift ;;
     --mem) MEM="$2"; shift 2 ;;
     --cpus) CPUS="$2"; shift 2 ;;
+    --res) RES="$2"; shift 2 ;;
     --no-lab) USE_LAB=0; shift ;;
     --reset) RESET=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -234,7 +244,7 @@ fi
 # ---------------------------------------------------------------------------
 # 3) Avvio QEMU
 # ---------------------------------------------------------------------------
-lab_check_ports kali "$SSH_PORT"
+lab_check_ports kali "$SSH_PORT" "$RDP_PORT"
 
 LAB_NET_ARGS=()
 if [[ "$USE_LAB" -eq 1 ]]; then
@@ -243,13 +253,27 @@ fi
 
 if [[ "$HEADLESS" -eq 1 ]]; then
   DISPLAY_ARGS=(-display none -vnc "127.0.0.1:${VNC_DISPLAY}")
+elif [[ "$(uname -s)" == "Darwin" ]]; then
+  # zoom-to-fit: la finestra Cocoa diventa ridimensionabile (anche a tutto
+  # schermo, Cmd-F) e scala il desktop invece di restare fissa alla
+  # risoluzione del guest.
+  DISPLAY_ARGS=(-display cocoa,zoom-to-fit=on)
 else
   DISPLAY_ARGS=(-display default)
 fi
 
+# Risoluzione preferita annunciata al guest via EDID dalla scheda virtio
+# (senza, il desktop parte a 1280x800 e QEMU non permette di ingrandirlo).
+if [[ ! "$RES" =~ ^[0-9]+x[0-9]+$ ]]; then
+  echo "Errore: --res deve essere nel formato LARGHEZZAxALTEZZA (es. 1920x1080)" >&2
+  exit 1
+fi
+GPU_RES="xres=${RES%x*},yres=${RES#*x}"
+
 echo "==> Avvio Kali $ARCH ($( [[ $HEADLESS -eq 1 ]] && echo "headless, VNC su 127.0.0.1:$((5900 + VNC_DISPLAY))" || echo GUI ))"
-echo "    Login:  kali / kali"
+echo "    Login:  kali / kali   (desktop ${RES}; tastiera italiana: setxkbmap it)"
 echo "    SSH:    ssh -p $SSH_PORT kali@127.0.0.1   (prima abilitalo in Kali: sudo systemctl enable --now ssh)"
+echo "    RDP:    127.0.0.1:$RDP_PORT   (utente kali / kali; richiede xrdp nel guest, vedi README)"
 echo "    Dalla Kali, i servizi esposti sull'host sono raggiungibili su 10.0.2.2"
 echo "    (es. DVWA: http://10.0.2.2:8080, Metasploitable: 10.0.2.2:8081/2225)."
 if [[ "$USE_LAB" -eq 1 ]]; then
@@ -268,10 +292,10 @@ run_qemu_amd64() {
     -smp "$CPUS" \
     -m "$MEM" \
     -drive "file=$DISK,if=virtio,format=qcow2" \
-    -netdev "user,id=nat,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
+    -netdev "user,id=nat,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${RDP_PORT}-:3389" \
     -device "virtio-net-pci,netdev=nat" \
     "${LAB_NET_ARGS[@]+"${LAB_NET_ARGS[@]}"}" \
-    -device virtio-vga \
+    -device "virtio-vga,${GPU_RES}" \
     -device qemu-xhci -device usb-tablet -device usb-kbd \
     "${DISPLAY_ARGS[@]}"
 }
@@ -291,10 +315,10 @@ run_qemu_arm64() {
     -device virtio-scsi-pci,id=scsi \
     -drive "if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$ISO" \
     -device scsi-cd,drive=cd,bus=scsi.0,bootindex=1 \
-    -netdev "user,id=nat,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
+    -netdev "user,id=nat,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${RDP_PORT}-:3389" \
     -device "virtio-net-pci,netdev=nat" \
     "${LAB_NET_ARGS[@]+"${LAB_NET_ARGS[@]}"}" \
-    -device virtio-gpu-pci \
+    -device "virtio-gpu-pci,${GPU_RES}" \
     -device qemu-xhci -device usb-tablet -device usb-kbd \
     "${DISPLAY_ARGS[@]}"
 }

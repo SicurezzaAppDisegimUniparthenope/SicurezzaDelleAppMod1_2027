@@ -20,11 +20,20 @@
 .PARAMETER Headless
     Nessuna finestra: desktop via VNC su 127.0.0.1:5901.
 
+.PARAMETER Rdp
+    Come -Headless, ma per usare il desktop via RDP su 127.0.0.1:<RdpPort>
+    (default 3390; la risoluzione la decide il client RDP). Richiede xrdp nel
+    guest (vedi README).
+
 .PARAMETER Mem
     RAM della VM (default: 4G).
 
 .PARAMETER Cpus
     CPU virtuali (default: min(4, CPU dell'host)).
+
+.PARAMETER Res
+    Risoluzione del desktop di Kali, LARGHEZZAxALTEZZA (default: 1920x1080).
+    In GTK (View > Zoom To Fit) la finestra puo' anche scalare il contenuto.
 
 .PARAMETER NoLab
     Non creare la rete lab verso Metasploitable/DVWA.
@@ -42,11 +51,15 @@ param(
     [ValidateSet("amd64", "arm64")]
     [string]$Arch = "amd64",
     [switch]$Headless,
+    [switch]$Rdp,
     [string]$Mem = "4G",
     [int]$Cpus = 0,
+    [ValidatePattern("^[0-9]+x[0-9]+$")]
+    [string]$Res = "1920x1080",
     [switch]$NoLab,
     [switch]$Reset,
-    [int]$SshPort = 2224
+    [int]$SshPort = 2224,
+    [int]$RdpPort = 3390
 )
 
 $ErrorActionPreference = "Stop"
@@ -169,14 +182,18 @@ if ($Arch -eq "amd64") {
 }
 
 # 3) Avvio
-Assert-LabPortsFree "kali" @($SshPort)
+if ($Rdp) { $Headless = [switch]$true }
+Assert-LabPortsFree "kali" @($SshPort, $RdpPort)
 $LabArgs = @()
 if (-not $NoLab) { $LabArgs = Get-LabKaliNetArgs "virtio-net-pci" "52:54:00:56:00:10" }
+$ResW, $ResH = $Res.Split("x")
+$GpuRes = "xres=$ResW,yres=$ResH"
 $DisplayArgs = if ($Headless) { @("-display", "none", "-vnc", "127.0.0.1:1") } else { @("-display", "default") }
 
 Write-Host "==> Avvio Kali $Arch ($(if ($Headless) {'headless, VNC su 127.0.0.1:5901'} else {'GUI'}))"
-Write-Host "    Login:  kali / kali"
+Write-Host "    Login:  kali / kali   (desktop $Res; tastiera italiana: setxkbmap it)"
 Write-Host "    SSH:    ssh -p $SshPort kali@127.0.0.1   (prima abilitalo in Kali: sudo systemctl enable --now ssh)"
+Write-Host "    RDP:    127.0.0.1:$RdpPort   (utente kali / kali; richiede xrdp nel guest, vedi README)"
 Write-Host "    Dalla Kali, i servizi esposti sull'host sono raggiungibili su 10.0.2.2"
 Write-Host "    (es. DVWA: http://10.0.2.2:8080, Metasploitable: 10.0.2.2:8081/2225)."
 if (-not $NoLab) {
@@ -186,12 +203,12 @@ if (-not $NoLab) {
 
 $Common = @("-name", "kali") + (Get-LabMonitorArgs "kali") + @(
     "-smp", "$Cpus", "-m", $Mem,
-    "-netdev", "user,id=nat,hostfwd=tcp:127.0.0.1:${SshPort}-:22",
+    "-netdev", "user,id=nat,hostfwd=tcp:127.0.0.1:${SshPort}-:22,hostfwd=tcp:127.0.0.1:${RdpPort}-:3389",
     "-device", "virtio-net-pci,netdev=nat"
 ) + $LabArgs + @("-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd") + $DisplayArgs
 
 if ($Arch -eq "amd64") {
-    $QemuArgs = @("-M", "q35", "-drive", "file=$Disk,if=virtio,format=qcow2", "-device", "virtio-vga") + $Common
+    $QemuArgs = @("-M", "q35", "-drive", "file=$Disk,if=virtio,format=qcow2", "-device", "virtio-vga,$GpuRes") + $Common
 } else {
     $QemuArgs = @(
         "-M", "virt",
@@ -202,7 +219,7 @@ if ($Arch -eq "amd64") {
         "-device", "virtio-scsi-pci,id=scsi",
         "-drive", "if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$Iso",
         "-device", "scsi-cd,drive=cd,bus=scsi.0,bootindex=1",
-        "-device", "virtio-gpu-pci"
+        "-device", "virtio-gpu-pci,$GpuRes"
     ) + $Common
 }
 

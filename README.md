@@ -287,8 +287,45 @@ powershell -ExecutionPolicy Bypass -File .\scripts\DVWA\run-dvwa.ps1
 - Le integrità sono verificate: SHA256 ufficiale per Kali, MD5 di SourceForge
   per Metasploitable, SHA256 del manifest `.mf` per DVWA.
 - Opzioni comuni: `--gui` (default) / `--headless`, `--mem SIZE`, `--no-lab`,
-  `--reset`; Kali anche `--cpus N` e `--arch amd64|arm64` (PowerShell:
-  `-Headless`, `-Mem`, `-NoLab`, `-Reset`, `-Cpus`, `-Arch`).
+  `--reset`; Kali anche `--cpus N`, `--arch amd64|arm64`, `--res WxH`
+  (risoluzione del desktop, default `1920x1080`; su macOS la finestra è
+  ridimensionabile e scala il contenuto) e `--rdp` (vedi sotto) (PowerShell:
+  `-Headless`, `-Mem`, `-NoLab`, `-Reset`, `-Cpus`, `-Arch`, `-Res`, `-Rdp`).
+
+### Kali via RDP (consigliato: nessuna finestra QEMU)
+
+`--rdp` / `-Rdp` avvia Kali senza finestra e inoltra la porta RDP su
+`127.0.0.1:3390` (`RDP_PORT` / `-RdpPort` per cambiarla): ci si collega con
+un client RDP (Windows App su macOS, Connessione Desktop remoto su Windows,
+Remmina su Linux) come utente `kali` / `kali`, e la risoluzione la decide il
+client (finestra ridimensionabile, tutto schermo, tastiera del client).
+
+xrdp non è incluso nell'immagine ufficiale: va installato **una volta sola**
+(resta nell'overlay; `--reset` lo cancella). Avviare Kali con `--gui` (o
+`--headless` + VNC), aprire un terminale ed eseguire:
+
+```bash
+sudo apt-get update && sudo apt-get install -y xrdp xorgxrdp
+sudo adduser xrdp ssl-cert    # senza, xrdp non legge la chiave TLS
+# 24 bit invece di 32: disattiva la pipeline grafica GFX (H.264/RFX), con
+# cui Windows App su macOS mostra solo uno schermo nero (o resta fermo al
+# primo fotogramma) anche se il desktop in Kali e' disegnato correttamente
+sudo sed -i 's/^max_bpp=32/max_bpp=24/' /etc/xrdp/xrdp.ini
+sudo systemctl enable --now xrdp
+```
+
+Poi spegnere Kali e riavviarla con `--rdp`. Non riavviare xrdp con una
+sessione RDP aperta: la sessione resta orfana e le connessioni successive
+danno schermo nero (Xfce rifiuta una seconda sessione per lo stesso utente);
+in quel caso fare logout o `pkill -x -u kali xfce4-session` via SSH. Non fare login sul desktop locale
+(finestra/VNC) con lo stesso utente mentre si usa RDP: la sessione RDP
+fallirebbe.
+
+Su Apple Silicon (Kali amd64 emulata) dopo il login la finestra RDP resta
+**nera per ~40 secondi** mentre parte la sessione Xfce: è normale, basta
+attendere. Conviene disattivare gli effetti grafici di Xfce (in emulazione li
+calcola la CPU e rallentano molto RDP), una volta sola, da un terminale in
+Kali: `xfconf-query -c xfwm4 -p /general/use_compositing -s false`.
 
 ### Kali su Apple Silicon: amd64 (default) o arm64
 
