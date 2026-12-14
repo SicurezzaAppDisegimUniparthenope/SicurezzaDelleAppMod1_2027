@@ -399,6 +399,38 @@ sola parte web, da Kali Metasploitable è raggiungibile anche via NAT su
 `http://10.0.2.2:8081` (es. `nikto -h http://10.0.2.2:8081`), ma così si vede
 solo la porta inoltrata, non gli altri servizi.
 
+#### Procedura: Kali → DVWA sulla rete lab
+
+1. **Avviare Kali e DVWA** (stessa regola: Kali accesa, conviene per prima;
+   DVWA impiega 1–2 minuti al boot in emulazione):
+   ```bash
+   ./scripts/kali_linux/run-kali.sh --rdp          # oppure --gui
+   ./scripts/DVWA/run-dvwa.sh
+   ```
+2. **In Kali**: se la connessione `lab` è già stata creata (passo 2 della
+   procedura per Metasploitable) non serve altro; altrimenti eseguire gli stessi
+   comandi `nmcli`.
+3. **In DVWA** (console della VM, utente `ubuntu` / `ubuntu`, tastiera
+   italiana; oppure dal Mac/PC con `ssh -p 2226 ubuntu@127.0.0.1`), **a ogni
+   avvio** — l'interfaccia lab si chiama `ens4`:
+   ```bash
+   sudo ip addr add 192.168.56.102/24 dev ens4 && sudo ip link set ens4 up
+   ```
+4. **Verifica e scansioni da Kali** — DVWA risponde sulla porta **4280**, non
+   sulla 80:
+   ```bash
+   ping -c 3 192.168.56.102
+   curl -I http://192.168.56.102:4280/login.php
+   nikto -h http://192.168.56.102:4280
+   ```
+   Nel browser di Kali: `http://192.168.56.102:4280`, login `admin` /
+   `password`.
+
+Se `192.168.56.102` non risponde: controllare con `ip -br addr` che `ens4`
+abbia l'IP in DVWA e `eth1` in Kali, e che Kali sia accesa. In alternativa, da
+Kali DVWA è raggiungibile anche via NAT su `http://10.0.2.2:8080` (il port
+forwarding dell'host verso la 4280 della VM).
+
 ### Note e particolarità
 
 - **SSH verso Metasploitable**: il server (Ubuntu 8.04) usa solo algoritmi
