@@ -46,3 +46,13 @@ Claude outputs/soluzioni.pdf
 # Python bytecode cache (es. da py_compile sulle solutions)
 __pycache__/
 *.pyc
+
+# Metasploitable: lo script usa la release ufficiale metasploitable-linux-2.0.0.zip;
+# la copia VirtualBox (gia' usata, con log) non va su GitHub
+scripts/metasploitable/Metasploitable 2 VirtualBox.zip
+# Immagini VM (centinaia di MB / GB): oltre il limite di 100 MB/file di GitHub,
+# un push le rifiuterebbe. Gli script le scaricano o le cercano qui in locale.
+scripts/metasploitable/*.zip
+scripts/DVWA/*.zip
+scripts/kali_linux/*.7z
+scripts/*/*.qcow2

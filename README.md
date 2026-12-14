@@ -3,8 +3,9 @@
 Materiale per le esercitazioni pratiche del corso: un container Docker
 (**vulnbox**) con gli esempi vulnerabili delle slide, e script per avviare
 in locale le VM didattiche di [exploit.education](https://exploit.education)
-(**Phoenix** e **Nebula**) tramite QEMU, senza dover installare manualmente
-VirtualBox/VMware. Ogni script QEMU installa QEMU se manca, scarica
+(**Phoenix** e **Nebula**) e il laboratorio di penetration testing
+(**Kali Linux**, **Metasploitable 2**, **DVWA**) tramite QEMU, senza dover
+installare manualmente VirtualBox/VMware. Ogni script QEMU installa QEMU se manca, scarica
 l'immagine ufficiale e avvia la VM con il forwarding SSH già configurato.
 
 Compatibili con **macOS (Intel e Apple Silicon)**, **Linux** (distro apt,
@@ -23,6 +24,13 @@ scripts/
   nebula/
     run-nebula.sh      # macOS + Linux
     run-nebula.ps1      # Windows
+  kali_linux/
+    run-kali.sh / .ps1             # Kali Linux (attaccante)
+  metasploitable/
+    run-metasploitable.sh / .ps1   # Metasploitable 2 (bersaglio)
+  DVWA/
+    run-dvwa.sh / .ps1             # DVWA del corso (bersaglio web)
+  lab-common.sh / .ps1   # funzioni comuni ai tre script del laboratorio
 ```
 
 ## vulnbox (Docker)
@@ -242,6 +250,97 @@ NIC_MODEL=e1000 ./scripts/nebula/run-nebula.sh
 # Windows
 .\scripts\nebula\run-nebula.ps1 -NicModel e1000
 ```
+
+## Laboratorio di penetration testing: Kali, Metasploitable, DVWA
+
+Tre VM che lavorano insieme: **Kali Linux** (attaccante), **Metasploitable 2**
+e **DVWA** (bersagli volutamente vulnerabili). Gli script hanno la stessa
+struttura di quelli di Phoenix/Nebula: installano QEMU se manca, preparano
+l'immagine la prima volta e avviano la VM. Requisiti come sopra; su Linux,
+per Kali, serve anche 7-Zip (lo script lo installa se manca).
+
+```bash
+# macOS / Linux (in tre terminali, in qualunque ordine)
+./scripts/kali_linux/run-kali.sh
+./scripts/metasploitable/run-metasploitable.sh
+./scripts/DVWA/run-dvwa.sh
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File .\scripts\kali_linux\run-kali.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\metasploitable\run-metasploitable.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\DVWA\run-dvwa.ps1
+```
+
+| VM | Immagine | Credenziali | Dall'host (127.0.0.1) |
+|----|----------|-------------|-----------------------|
+| Kali | immagine QEMU ufficiale, scaricata da cdimage.kali.org (~3,7 GB, ~16 GB estratta) | `kali` / `kali` | SSH 2224 |
+| Metasploitable 2 | `metasploitable-linux-2.0.0.zip` ufficiale (scaricata da SourceForge se manca) | `msfadmin` / `msfadmin` | SSH 2225, HTTP 8081 |
+| DVWA | `DVWA_LATEST.zip` del corso, **da copiare in `scripts/DVWA/`** (o `DVWA_URL=...`) | console `ubuntu` / `ubuntu`; web `admin` / `password` | HTTP 8080, SSH 2226 |
+
+- Gli archivi stanno nella cartella di ciascuno script (esclusi da git: sono
+  oltre il limite di 100 MB per file di GitHub). I dischi di lavoro stanno in
+  `~/.sicurezza-lab/` (`%USERPROFILE%\.sicurezza-lab` su Windows): l'immagine
+  originale non viene mai modificata, le modifiche finiscono in un overlay.
+  **`--reset` / `-Reset`** riporta la VM allo stato originale in un istante.
+- Le integrità sono verificate: SHA256 ufficiale per Kali, MD5 di SourceForge
+  per Metasploitable, SHA256 del manifest `.mf` per DVWA.
+- Opzioni comuni: `--gui` (default) / `--headless`, `--mem SIZE`, `--no-lab`,
+  `--reset`; Kali anche `--cpus N` e `--arch amd64|arm64` (PowerShell:
+  `-Headless`, `-Mem`, `-NoLab`, `-Reset`, `-Cpus`, `-Arch`).
+
+### Kali su Apple Silicon: amd64 (default) o arm64
+
+- **`--arch amd64` (default ovunque)**: l'immagine QEMU ufficiale, già
+  installata e persistente. Su Apple Silicon gira **emulata** (TCG): funziona
+  (testato: desktop al login in ~2 minuti, nmap/curl regolari), ma è più lenta
+  di una VM nativa.
+- **`--arch arm64`**: Kali non pubblica un'immagine QEMU arm64 e le ISO live
+  2026.x sono solo via torrent, quindi lo script usa la **ISO installer**
+  arm64 con un disco virtuale vuoto: al primo avvio si completa
+  l'installazione guidata ("Graphical install", ~15 minuti); dagli avvii
+  successivi parte la Kali installata, **nativa e veloce** (HVF).
+
+Metasploitable e DVWA esistono solo per x86: su Apple Silicon sono sempre
+emulate (Metasploitable fa il boot in ~30 s, DVWA in 1–2 minuti).
+
+### Rete tra le VM
+
+Ogni VM ha due schede di rete:
+
+1. **NAT** (sempre attiva): Internet e port forwarding verso l'host (tabella
+   sopra). Da Kali i servizi esposti sull'host si raggiungono anche su
+   `10.0.2.2` (es. DVWA: `http://10.0.2.2:8080`).
+2. **lab** (`192.168.56.0/24`): un segmento Ethernet privato fra le tre VM,
+   **non visibile sulla LAN fisica**, realizzato con link UDP su `127.0.0.1`
+   verso il processo QEMU di Kali, che fa da switch: **Kali deve essere
+   accesa** perché i bersagli si vedano. Gli IP sono statici e vanno impostati
+   nei guest (gli script stampano i comandi):
+
+| VM | IP lab | Comando nel guest |
+|----|--------|-------------------|
+| Kali | 192.168.56.10 | `sudo nmcli con add type ethernet ifname eth1 con-name lab ipv4.method manual ipv4.addresses 192.168.56.10/24 ipv6.method disabled && sudo nmcli con up lab` (una volta sola, resta salvato) |
+| Metasploitable | 192.168.56.101 | `sudo ifconfig eth1 192.168.56.101 netmask 255.255.255.0 up` (a ogni avvio) |
+| DVWA | 192.168.56.102 | `sudo ip addr add 192.168.56.102/24 dev ens4 && sudo ip link set ens4 up` (a ogni avvio); DVWA è su `http://192.168.56.102:4280` |
+
+Verificato: da Kali `nmap 192.168.56.101` vede tutti i servizi di
+Metasploitable e `http://192.168.56.102:4280` risponde.
+
+### Note e particolarità
+
+- **SSH verso Metasploitable**: il server (Ubuntu 8.04) usa solo algoritmi
+  legacy, i client recenti vanno istruiti:
+  `ssh -p 2225 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa msfadmin@127.0.0.1`.
+- **DVWA**: la console usa il **layout di tastiera italiano**; DVWA gira in un
+  container Docker nella VM, sulla porta **4280** (il forwarding 8080 → 4280 è
+  già impostato). La scheda NAT ha il MAC della VM originale
+  (`00:0c:29:be:19:e8`): il netplan del guest attiva il DHCP solo su quel MAC.
+- **Spegnimento**: chiudere la finestra di QEMU o `Ctrl-C` nel terminale. Ogni
+  VM espone anche un monitor QEMU (`~/.sicurezza-lab/<vm>/monitor.sock` su
+  macOS/Linux, TCP 45501–45503 su Windows) per uno spegnimento pulito:
+  `echo system_powerdown | nc -U ~/.sicurezza-lab/kali/monitor.sock`.
+- **Log**: come per Phoenix/Nebula, in `scripts/<vm>/logs/`.
 
 ## Uscire dalla VM (modalità headless)
 
