@@ -364,6 +364,41 @@ Ogni VM ha due schede di rete:
 Verificato: da Kali `nmap 192.168.56.101` vede tutti i servizi di
 Metasploitable e `http://192.168.56.102:4280` risponde.
 
+#### Procedura: Kali → Metasploitable sulla rete lab
+
+1. **Avviare Kali e Metasploitable** (Kali fa da switch della rete lab: deve
+   essere accesa perché i bersagli si vedano; conviene avviarla per prima):
+   ```bash
+   ./scripts/kali_linux/run-kali.sh --rdp          # oppure --gui
+   ./scripts/metasploitable/run-metasploitable.sh
+   ```
+2. **In Kali** (terminale del desktop o `ssh -p 2224 kali@127.0.0.1`), una
+   volta sola — la configurazione resta salvata:
+   ```bash
+   sudo nmcli con add type ethernet ifname eth1 con-name lab \
+     ipv4.method manual ipv4.addresses 192.168.56.10/24 ipv6.method disabled
+   sudo nmcli con up lab
+   ```
+3. **In Metasploitable** (console della VM, oppure dal Mac/PC con
+   `ssh -p 2225 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa msfadmin@127.0.0.1`,
+   password `msfadmin`), **a ogni avvio**:
+   ```bash
+   sudo ifconfig eth1 192.168.56.101 netmask 255.255.255.0 up
+   ```
+4. **Verifica e scansioni da Kali**:
+   ```bash
+   ping -c 3 192.168.56.101
+   nmap -sV 192.168.56.101
+   nikto -h http://192.168.56.101
+   ```
+
+Se `192.168.56.101` non risponde: controllare con `ip -br addr` che `eth1`
+abbia l'IP in entrambe le VM e che Kali sia accesa (se il problema persiste,
+riavviare Metasploitable dopo Kali). In alternativa, per la
+sola parte web, da Kali Metasploitable è raggiungibile anche via NAT su
+`http://10.0.2.2:8081` (es. `nikto -h http://10.0.2.2:8081`), ma così si vede
+solo la porta inoltrata, non gli altri servizi.
+
 ### Note e particolarità
 
 - **SSH verso Metasploitable**: il server (Ubuntu 8.04) usa solo algoritmi
